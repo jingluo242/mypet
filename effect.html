@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>🔮 水晶小猫</title>
+<style>
+html,body{margin:0;height:100%;background:#050208;overflow:hidden;font-family:-apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;-webkit-user-select:none;user-select:none;color:#fff}
+#c{position:fixed;inset:0;display:block;touch-action:none}
+.title{position:fixed;top:calc(14px + env(safe-area-inset-top));left:0;right:0;text-align:center;font-size:20px;font-weight:800;letter-spacing:2px;pointer-events:none;background:linear-gradient(90deg,#c9b6ff,#ff9df0 45%,#8fd4ff);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 0 14px rgba(160,120,255,.55))}
+.tip{position:fixed;bottom:calc(16px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:rgba(255,255,255,.45);font-size:12.5px;letter-spacing:1px;pointer-events:none}
+.tip a{color:rgba(255,255,255,.75);text-decoration:none;pointer-events:auto}
+.back{position:fixed;top:calc(12px + env(safe-area-inset-top));left:12px;padding:6px 14px;border-radius:999px;font-size:13px;color:#fff;text-decoration:none;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<a class="back" href="index.html">← 宠物小屋</a>
+<div class="title">✨ 水晶小猫</div>
+<div class="tip">拖动旋转 · 点击迸发星光</div>
+<script src="three.min.js"></script>
+<script>
+(function(){
+  const canvas=document.getElementById('c');
+  const renderer=new THREE.WebGLRenderer({canvas,antialias:true});
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
+  renderer.setSize(window.innerWidth,window.innerHeight);
+  renderer.outputEncoding=THREE.sRGBEncoding;
+  renderer.toneMapping=THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure=1.1;
+
+  const scene=new THREE.Scene();
+  scene.background=new THREE.Color(0x050208);
+  scene.fog=new THREE.FogExp2(0x050208,0.055);
+
+  const camera=new THREE.PerspectiveCamera(45,window.innerWidth/window.innerHeight,0.1,100);
+  camera.position.set(0,0.7,6.2);
+  camera.lookAt(0,0.5,0);
+
+  /* 灯光 */
+  scene.add(new THREE.AmbientLight(0x403060,0.7));
+  const l1=new THREE.PointLight(0x9a6bff,2.2,40); l1.position.set(5,4,5); scene.add(l1);
+  const l2=new THREE.PointLight(0xff6be0,2.0,40); l2.position.set(-5,3,4); scene.add(l2);
+  const l3=new THREE.PointLight(0x59c8ff,1.8,40); l3.position.set(0,-3,6); scene.add(l3);
+  const l4=new THREE.PointLight(0xffffff,1.0,20); l4.position.set(0,6,2); scene.add(l4);
+
+  /* 简单环境贴图(彩色光板)用于玻璃反射 */
+  const pmrem=new THREE.PMREMGenerator(renderer);
+  const envScene=new THREE.Scene();
+  function plate(color,x,y,z){
+    const m=new THREE.Mesh(new THREE.PlaneGeometry(8,8),new THREE.MeshBasicMaterial({color}));
+    m.position.set(x,y,z); m.lookAt(0,0,0); envScene.add(m);
+  }
+  plate(0x8a5cff,0,4,4); plate(0xff7ad9,-5,0,3); plate(0x3f8dff,5,0,3);
+  plate(0xf0e6ff,0,-5,5); plate(0x2a1650,0,0,-6);
+  scene.environment=pmrem.fromScene(envScene,0.15).texture;
+
+  /* 背后光晕 */
+  const glowTex=(function(){
+    const cv=document.createElement('canvas'); cv.width=cv.height=256;
+    const g=cv.getContext('2d');
+    const rg=g.createRadialGradient(128,128,10,128,128,128);
+    rg.addColorStop(0,'rgba(150,110,255,.85)');
+    rg.addColorStop(0.4,'rgba(120,80,230,.30)');
+    rg.addColorStop(1,'rgba(120,80,230,0)');
+    g.fillStyle=rg; g.fillRect(0,0,256,256);
+    return new THREE.CanvasTexture(cv);
+  })();
+  const glow=new THREE.Sprite(new THREE.SpriteMaterial({map:glowTex,blending:THREE.AdditiveBlending,depthWrite:false,transparent:true}));
+  glow.scale.set(7,7,1); glow.position.set(0,0.4,-1.5); scene.add(glow);
+
+  /* ---- 水晶小猫 ---- */
+  const cat=new THREE.Group();
+  const glass=new THREE.MeshPhysicalMaterial({
+    color:0xb9a4ff, roughness:0.05, metalness:0,
+    clearcoat:1, clearcoatRoughness:0.06,
+    transmission:0.25, thickness:1.4, ior:1.5,
+    iridescence:1, iridescenceIOR:1.28,
+    envMapIntensity:1.6
+  });
+  const darkGloss=new THREE.MeshPhysicalMaterial({color:0x0b0616,roughness:0.03,metalness:0.1,clearcoat:1,clearcoatRoughness:0.05,envMapIntensity:0.8});
+  const pink=new THREE.MeshPhysicalMaterial({color:0xff8fb8,roughness:0.25,clearcoat:0.6,transparent:true,opacity:0.55,envMapIntensity:0.6});
+
+  function add(geo,mat,x,y,z,sx,sy,sz,rx,ry,rz){
+    const m=new THREE.Mesh(geo,mat);
+    m.position.set(x,y,z);
+    if(sx!==undefined) m.scale.set(sx,sy===undefined?sx:sy,sz===undefined?sx:sz);
+    if(rx!==undefined) m.rotation.set(rx,ry===undefined?0:ry,rz===undefined?0:rz);
+    cat.add(m); return m;
+  }
+  add(new THREE.SphereGeometry(1,96,96),glass, 0,1.0,0);                      // 头
+  add(new THREE.ConeGeometry(0.42,0.62,32),glass, -0.5,2.28,0, 1,1,1, 0,0,-0.45); // 左耳
+  add(new THREE.ConeGeometry(0.42,0.62,32),glass, 0.5,2.28,0, 1,1,1, 0,0,0.45);   // 右耳
+  add(new THREE.SphereGeometry(0.16,32,32),darkGloss, -0.34,1.06,0.86);      // 左眼
+  add(new THREE.SphereGeometry(0.16,32,32),darkGloss, 0.34,1.06,0.86);       // 右眼
+  add(new THREE.SphereGeometry(0.05,16,16),new THREE.MeshBasicMaterial({color:0xffffff}), -0.29,1.12,1.0); // 高光
+  add(new THREE.SphereGeometry(0.05,16,16),new THREE.MeshBasicMaterial({color:0xffffff}), 0.29,1.12,1.0);
+  add(new THREE.SphereGeometry(0.07,16,16),pink, 0,0.8,0.98);                // 鼻子
+  add(new THREE.SphereGeometry(0.11,16,16),pink, -0.6,0.78,0.75);            // 腮红
+  add(new THREE.SphereGeometry(0.11,16,16),pink, 0.6,0.78,0.75);
+  scene.add(cat);
+
+  /* ---- 闪烁粒子 ---- */
+  const P_N=260;
+  const pPos=new Float32Array(P_N*3);
+  const pCol=new Float32Array(P_N*3);
+  const palette=[new THREE.Color(0xc9b6ff),new THREE.Color(0xff9df0),new THREE.Color(0x8fd4ff),new THREE.Color(0xffffff),new THREE.Color(0xa67cff)];
+  for(let i=0;i<P_N;i++){
+    const r=1.6+Math.random()*3.4;
+    const th=Math.random()*Math.PI*2, ph=Math.acos(2*Math.random()-1);
+    pPos[i*3]=r*Math.sin(ph)*Math.cos(th);
+    pPos[i*3+1]=0.5+r*Math.sin(ph)*Math.sin(th);
+    pPos[i*3+2]=r*Math.cos(ph);
+    const c=palette[(Math.random()*palette.length)|0];
+    pCol[i*3]=c.r; pCol[i*3+1]=c.g; pCol[i*3+2]=c.b;
+  }
+  const pGeo=new THREE.BufferGeometry();
+  pGeo.setAttribute('position',new THREE.BufferAttribute(pPos,3));
+  pGeo.setAttribute('color',new THREE.BufferAttribute(pCol,3));
+  const pMat=new THREE.PointsMaterial({size:0.07,vertexColors:true,blending:THREE.AdditiveBlending,depthWrite:false,transparent:true,opacity:0.9});
+  const points=new THREE.Points(pGeo,pMat);
+  scene.add(points);
+
+  /* ---- 点击迸发粒子 ---- */
+  const bursts=[];
+  function burstAt(){
+    const n=130;
+    const pos=new Float32Array(n*3);
+    const vel=[]; const col=new Float32Array(n*3);
+    for(let i=0;i<n;i++){
+      const th=Math.random()*Math.PI*2, ph=Math.acos(2*Math.random()-1), r=1.05+Math.random()*0.5;
+      pos[i*3]=r*Math.sin(ph)*Math.cos(th);
+      pos[i*3+1]=1.0+r*Math.sin(ph)*Math.sin(th);
+      pos[i*3+2]=r*Math.cos(ph);
+      const s=0.03+Math.random()*0.06;
+      vel.push(pos[i*3]*s,pos[i*3+1]*s,pos[i*3+2]*s);
+      const c=palette[(Math.random()*palette.length)|0];
+      col[i*3]=c.r; col[i*3+1]=c.g; col[i*3+2]=c.b;
+    }
+    const g=new THREE.BufferGeometry();
+    g.setAttribute('position',new THREE.BufferAttribute(pos,3));
+    g.setAttribute('color',new THREE.BufferAttribute(col,3));
+    const m=new THREE.PointsMaterial({size:0.06,vertexColors:true,blending:THREE.AdditiveBlending,depthWrite:false,transparent:true});
+    const p=new THREE.Points(g,m);
+    scene.add(p);
+    bursts.push({p,vel,life:1});
+  }
+
+  /* ---- 拖动旋转 ---- */
+  let rotY=0.3, rotX=0.05, drag=false, px=0, py=0;
+  canvas.addEventListener('pointerdown',e=>{ drag=true; px=e.clientX; py=e.clientY; });
+  window.addEventListener('pointermove',e=>{
+    if(!drag) return;
+    rotY+=(e.clientX-px)*0.008;
+    rotX=Math.max(-0.6,Math.min(0.6,rotX+(e.clientY-py)*0.005));
+    px=e.clientX; py=e.clientY;
+  });
+  window.addEventListener('pointerup',()=>{ drag=false; });
+  canvas.addEventListener('pointerup',e=>{
+    if(Math.abs(e.clientX-px)<6&&Math.abs(e.clientY-py)<6) burstAt();
+  });
+
+  /* ---- 动画 ---- */
+  const clock=new THREE.Clock();
+  function frame(){
+    requestAnimationFrame(frame);
+    const t=clock.getElapsedTime(), dt=Math.min(0.05,clock.getDelta());
+    cat.rotation.y+=(rotY+t*0.35-cat.rotation.y)*0.08;
+    cat.rotation.x+=(rotX+Math.sin(t*0.5)*0.06-cat.rotation.x)*0.08;
+    cat.position.y=0.35+Math.sin(t*1.1)*0.14;
+    glow.material.opacity=0.55+Math.sin(t*1.4)*0.15;
+    points.rotation.y+=dt*0.06;
+    points.rotation.x+=dt*0.015;
+    pMat.size=0.06+Math.sin(t*3)*0.02;
+    for(let i=bursts.length-1;i>=0;i--){
+      const b=bursts[i];
+      b.life-=dt*0.85;
+      if(b.life<=0){ scene.remove(b.p); bursts.splice(i,1); continue; }
+      const pos=b.p.geometry.attributes.position;
+      for(let j=0;j<pos.count;j++){
+        pos.array[j*3]+=b.vel[j*3]*dt*60;
+        pos.array[j*3+1]+=b.vel[j*3+1]*dt*60;
+        pos.array[j*3+2]+=b.vel[j*3+2]*dt*60;
+        b.vel[j*3]*=0.965; b.vel[j*3+1]*=0.965; b.vel[j*3+2]*=0.965;
+        b.vel[j*3+1]+=0.0009;
+      }
+      pos.needsUpdate=true;
+      b.p.material.opacity=b.life;
+    }
+    renderer.render(scene,camera);
+  }
+  window.addEventListener('resize',()=>{
+    camera.aspect=window.innerWidth/window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth,window.innerHeight);
+  });
+  frame();
+})();
+</script>
+</body>
+</html>
